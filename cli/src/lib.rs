@@ -602,4 +602,65 @@ mod tests {
         checkpoint.batch_sequence = 9_007_199_254_740_992;
         assert!(!verify_packet::verify_audit_packet(&packet, &registry, &checkpoint, true).ok);
     }
+
+    #[test]
+    fn enforces_testnet_dev_trust_profile_boundaries() {
+        let (mut packet, mut registry, mut checkpoint) = build_signed_p256_fixture();
+        registry[0].protection_level = Some("LOCAL_DEV_SOFTWARE".to_string());
+        packet.anchor.network_id = "preview".to_string();
+        checkpoint.network_id = "preview".to_string();
+        packet.anchor.trust_profile = "testnet-dev".to_string();
+        checkpoint.trust_profile = "testnet-dev".to_string();
+
+        // Passes with explicit --allow-local-dev-trust on non-mainnet testnet.
+        assert!(verify_packet::verify_audit_packet(&packet, &registry, &checkpoint, true).ok);
+
+        // Rejected without --allow-local-dev-trust.
+        let no_opt_in = verify_packet::verify_audit_packet(&packet, &registry, &checkpoint, false);
+        assert!(!no_opt_in.ok);
+        assert!(
+            no_opt_in
+                .reasons
+                .iter()
+                .any(|r| r.contains("testnet-dev trust profile requires explicit"))
+        );
+
+        // Strictly rejected on mainnet even with --allow-local-dev-trust.
+        packet.anchor.network_id = "Mainnet".to_string();
+        checkpoint.network_id = "Mainnet".to_string();
+        let mainnet = verify_packet::verify_audit_packet(&packet, &registry, &checkpoint, true);
+        assert!(!mainnet.ok);
+        assert!(
+            mainnet
+                .reasons
+                .iter()
+                .any(|r| r.contains("forbidden on mainnet"))
+        );
+
+        // Rejected on undeployed (must use local-undeployed-dev).
+        packet.anchor.network_id = "undeployed".to_string();
+        checkpoint.network_id = "undeployed".to_string();
+        let undep = verify_packet::verify_audit_packet(&packet, &registry, &checkpoint, true);
+        assert!(!undep.ok);
+        assert!(
+            undep
+                .reasons
+                .iter()
+                .any(|r| r.contains("cannot be used for undeployed"))
+        );
+
+        // finalized-network remains HSM-only (rejects LOCAL_DEV_SOFTWARE even with opt-in).
+        packet.anchor.network_id = "preview".to_string();
+        checkpoint.network_id = "preview".to_string();
+        packet.anchor.trust_profile = "finalized-network".to_string();
+        checkpoint.trust_profile = "finalized-network".to_string();
+        let finalized = verify_packet::verify_audit_packet(&packet, &registry, &checkpoint, true);
+        assert!(!finalized.ok);
+        assert!(
+            finalized
+                .reasons
+                .iter()
+                .any(|r| r.contains("LOCAL_DEV_SOFTWARE signing key requires"))
+        );
+    }
 }
