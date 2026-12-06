@@ -42,7 +42,8 @@ export interface EvidenceClaims {
   readonly humanApprovalRef?: string;
 }
 
-export type TrustProfile = "local-undeployed-dev" | "finalized-network";
+export type TrustProfile =
+  "local-undeployed-dev" | "testnet-dev" | "finalized-network";
 
 export interface KeyRegistryEntry {
   readonly keyId: string;
@@ -579,12 +580,14 @@ function checkRegistryAndSignature(params: {
     return;
   }
   const keyEntry = matchingKeys[0]!;
+  const isNonProdDevProfile =
+    trustProfile === "local-undeployed-dev" || trustProfile === "testnet-dev";
   if (
     keyEntry.protectionLevel === "LOCAL_DEV_SOFTWARE" &&
-    (allowLocalDevTrust !== true || trustProfile !== "local-undeployed-dev")
+    (allowLocalDevTrust !== true || !isNonProdDevProfile)
   ) {
     reasons.push(
-      "LOCAL_DEV_SOFTWARE signing key requires local-undeployed-dev trustProfile and explicit allowLocalDevTrust=true",
+      "LOCAL_DEV_SOFTWARE signing key requires local-undeployed-dev or testnet-dev trustProfile and explicit allowLocalDevTrust=true",
     );
   }
   if (keyEntry.algorithm !== packet.signatureAlgorithm) {
@@ -685,24 +688,53 @@ export function verifySignedEvidencePacket(
   return { ok: reasons.length === 0, reasons };
 }
 
-function validateTrustedCheckpoint(
+function validateCheckpointTrustProfile(
   trusted: TrustedCheckpoint,
   allowLocalDevTrust: boolean,
   reasons: string[],
 ): void {
+  const normalizedNetworkId =
+    typeof trusted.networkId === "string"
+      ? trusted.networkId.trim().toLowerCase()
+      : "";
   if (trusted.trustProfile === "local-undeployed-dev") {
     if (!allowLocalDevTrust) {
       reasons.push(
         "local-undeployed-dev trust profile requires explicit allowLocalDevTrust=true",
       );
     }
-  } else if (trusted.trustProfile !== "finalized-network") {
+    return;
+  }
+  if (trusted.trustProfile === "testnet-dev") {
+    if (!allowLocalDevTrust) {
+      reasons.push(
+        "testnet-dev trust profile requires explicit allowLocalDevTrust=true",
+      );
+    }
+    if (normalizedNetworkId === "mainnet") {
+      reasons.push("testnet-dev trust profile is forbidden on mainnet");
+    } else if (normalizedNetworkId === "undeployed") {
+      reasons.push(
+        "testnet-dev trust profile cannot be used for undeployed; use local-undeployed-dev",
+      );
+    }
+    return;
+  }
+  if (trusted.trustProfile !== "finalized-network") {
     const profileDesc =
       typeof trusted.trustProfile === "string"
         ? `"${trusted.trustProfile}"`
         : "non-string value";
     reasons.push(`unsupported trustedCheckpoint.trustProfile: ${profileDesc}`);
   }
+}
+
+function validateTrustedCheckpoint(
+  trusted: TrustedCheckpoint,
+  allowLocalDevTrust: boolean,
+  reasons: string[],
+): void {
+  validateCheckpointTrustProfile(trusted, allowLocalDevTrust, reasons);
   if (typeof trusted.networkId !== "string" || !trusted.networkId.trim()) {
     reasons.push("trustedCheckpoint.networkId must be a non-empty string");
   }

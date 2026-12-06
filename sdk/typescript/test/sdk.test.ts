@@ -932,6 +932,74 @@ describe("@seraph-labs/sdk client, blinding, and offline audit-packet verificati
         },
         "checkpoint batchSequence=2^53",
       );
+
+      // 5. testnet-dev trust profile parity across TS and candidate Rust CLI.
+      const previewTestnet = makeSigned(baseClaims, {
+        networkId: "preview",
+        trustProfile: "testnet-dev",
+      });
+      verifyBoth(
+        previewTestnet.pkt,
+        previewTestnet.cp,
+        { ok: true },
+        "testnet-dev on preview with opt-in",
+      );
+      const previewNoOptIn = verifyAuditPacket(previewTestnet.pkt, {
+        keyRegistry: registry,
+        trustedCheckpoint: previewTestnet.cp,
+        allowLocalDevTrust: false,
+      });
+      assert.equal(previewNoOptIn.ok, false);
+      assert.ok(
+        previewNoOptIn.reasons.some((r) =>
+          r.includes("testnet-dev trust profile requires explicit"),
+        ),
+      );
+
+      const mainnetForbidden = makeSigned(baseClaims, {
+        networkId: "mainnet",
+        trustProfile: "testnet-dev",
+      });
+      verifyBoth(
+        mainnetForbidden.pkt,
+        mainnetForbidden.cp,
+        {
+          ok: false,
+          tsPatterns: [/forbidden on mainnet/],
+          rustPatterns: [/forbidden on mainnet/],
+        },
+        "testnet-dev rejected on mainnet",
+      );
+
+      const undeployedForbidden = makeSigned(baseClaims, {
+        networkId: "undeployed",
+        trustProfile: "testnet-dev",
+      });
+      verifyBoth(
+        undeployedForbidden.pkt,
+        undeployedForbidden.cp,
+        {
+          ok: false,
+          tsPatterns: [/cannot be used for undeployed/],
+          rustPatterns: [/cannot be used for undeployed/],
+        },
+        "testnet-dev rejected on undeployed",
+      );
+
+      const finalizedLocalKey = makeSigned(baseClaims, {
+        networkId: "preview",
+        trustProfile: "finalized-network",
+      });
+      verifyBoth(
+        finalizedLocalKey.pkt,
+        finalizedLocalKey.cp,
+        {
+          ok: false,
+          tsPatterns: [/LOCAL_DEV_SOFTWARE signing key requires/],
+          rustPatterns: [/LOCAL_DEV_SOFTWARE signing key requires/],
+        },
+        "finalized-network remains HSM-only",
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

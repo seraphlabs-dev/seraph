@@ -305,12 +305,29 @@ fn validate_trusted_checkpoint(
     allow_local_dev_trust: bool,
     reasons: &mut Vec<String>,
 ) -> Option<i64> {
+    let normalized_network_id = trusted.network_id.trim().to_ascii_lowercase();
     match trusted.trust_profile.as_str() {
         "finalized-network" => {}
         "local-undeployed-dev" => {
             if !allow_local_dev_trust {
                 reasons.push(
                     "local-undeployed-dev trust profile requires explicit --allow-local-dev-trust"
+                        .to_string(),
+                );
+            }
+        }
+        "testnet-dev" => {
+            if !allow_local_dev_trust {
+                reasons.push(
+                    "testnet-dev trust profile requires explicit --allow-local-dev-trust"
+                        .to_string(),
+                );
+            }
+            if normalized_network_id == "mainnet" {
+                reasons.push("testnet-dev trust profile is forbidden on mainnet".to_string());
+            } else if normalized_network_id == "undeployed" {
+                reasons.push(
+                    "testnet-dev trust profile cannot be used for undeployed; use local-undeployed-dev"
                         .to_string(),
                 );
             }
@@ -551,11 +568,13 @@ pub fn verify_audit_packet(
         reasons.push("duplicate keyId/keyVersion entries in trusted key registry".to_string());
     } else {
         let entry = matches[0];
+        let is_non_prod_dev_profile = trusted.trust_profile == "local-undeployed-dev"
+            || trusted.trust_profile == "testnet-dev";
         if entry.protection_level.as_deref() == Some("LOCAL_DEV_SOFTWARE")
-            && (!allow_local_dev_trust || trusted.trust_profile != "local-undeployed-dev")
+            && (!allow_local_dev_trust || !is_non_prod_dev_profile)
         {
             reasons.push(
-                "LOCAL_DEV_SOFTWARE signing key requires local-undeployed-dev trustProfile and explicit --allow-local-dev-trust"
+                "LOCAL_DEV_SOFTWARE signing key requires local-undeployed-dev or testnet-dev trustProfile and explicit --allow-local-dev-trust"
                     .to_string(),
             );
         }
